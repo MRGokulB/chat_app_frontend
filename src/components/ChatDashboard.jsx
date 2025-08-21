@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useAuth } from '../context/AuthContext';
 import { 
   Search, 
   Send, 
@@ -8,146 +7,183 @@ import {
   Circle,
   MessageCircle,
   X,
-  Settings
 } from 'lucide-react';
 import io from 'socket.io-client';
-import api from '../services/api';
+import { useAppDispatch, useAppSelector } from '../hooks/redux';
+import { logoutUser } from '../store/slices/authSlice';
+import {
+  searchUsers,
+  loadChatHistory,
+  loadMessages,
+  sendMessage,
+  setSelectedUser,
+  setSocket,
+  setSearchTerm,
+  setShowUserSearch,
+  addMessage,
+  setOnlineUsers,
+  updateUserOnlineStatus,
+  setTypingUsers,
+  updateTypingStatus,
+  clearError,
+  resetChat
+} from '../store/slices/chatSlice';
 
 const ChatDashboard = () => {
-  const { user, logout } = useAuth();
-  const [socket, setSocket] = useState(null);
-  const [users, setUsers] = useState([]);
-  const [selectedUser, setSelectedUser] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const dispatch = useAppDispatch();
+  
+  // Auth state
+  const { user } = useAppSelector((state) => state.auth);
+  
+  // Chat state
+  const {
+    selectedUser,
+    messages,
+    chatHistory,
+    searchResults,
+    searchTerm,
+    onlineUsers,
+    typingUsers,
+    isSearching,
+    isLoadingMessages,
+    isLoadingChatHistory,
+    isSendingMessage,
+    showUserSearch,
+    socket
+  } = useAppSelector((state) => state.chat);
+
+  // Local component state
   const [newMessage, setNewMessage] = useState('');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [onlineUsers, setOnlineUsers] = useState(new Set());
-  const [typingUsers, setTypingUsers] = useState(new Set());
   const [isTyping, setIsTyping] = useState(false);
-  const [showUserSearch, setShowUserSearch] = useState(false);
   const messagesEndRef = useRef(null);
   const typingTimeoutRef = useRef(null);
 
-  // Initialize socket connection
+  // Initialize socket connection and load chat history
   useEffect(() => {
     if (user) {
+      // Load chat history on component mount
+      dispatch(loadChatHistory());
+      
       const newSocket = io('http://localhost:5000');
-      setSocket(newSocket);
+      dispatch(setSocket(newSocket));
 
       newSocket.on('connect', () => {
         newSocket.emit('authenticate', localStorage.getItem('token'));
       });
 
+      // Handle online users list
+      newSocket.on('onlineUsers', (users) => {
+        dispatch(setOnlineUsers(users));
+      });
+
+      // Handle user status changes
+      newSocket.on('userStatusChange', ({ userId, isOnline }) => {
+        dispatch(updateUserOnlineStatus({ userId, isOnline }));
+      });
+
+      // Handle new messages
       newSocket.on('newMessage', (message) => {
-        if (selectedUser && (message.sender._id === selectedUser._id || message.receiver._id === selectedUser._id)) {
-          setMessages(prev => [...prev, message]);
+        // Add current user ID to message for proper handling
+        const messageWithUserId = { ...message, currentUserId: user.id };
+        
+        if (selectedUser && 
+            (message.sender._id === selectedUser._id || message.receiver._id === selectedUser._id)) {
+          dispatch(addMessage(messageWithUserId));
+        } else {
+          // Update chat history even if not in current conversation
+          dispatch(addMessage(messageWithUserId));
         }
       });
 
-      newSocket.on('userStatusChange', ({ userId, isOnline }) => {
-        setOnlineUsers(prev => {
-          const newSet = new Set(prev);
-          if (isOnline) {
-            newSet.add(userId);
-          } else {
-            newSet.delete(userId);
-          }
-          return newSet;
-        });
+      // Handle typing status
+      newSocket.on('userTyping', ({ senderId, typing }) => {
+        dispatch(updateTypingStatus({ senderId, typing }));
       });
 
-      newSocket.on('userTyping', ({ senderId, typing }) => {
-        setTypingUsers(prev => {
-          const newSet = new Set(prev);
-          if (typing) {
-            newSet.add(senderId);
-          } else {
-            newSet.delete(senderId);
-          }
-          return newSet;
-        });
+      // Handle user disconnection
+      newSocket.on('userDisconnected', ({ userId }) => {
+        dispatch(updateUserOnlineStatus({ userId, isOnline: false }));
       });
 
       return () => {
         newSocket.disconnect();
+        dispatch(setSocket(null));
       };
     }
-  }, [user, selectedUser]);
+  }, [user, dispatch]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      dispatch(resetChat());
+    };
+  }, [dispatch]);
 
   // Scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Search users
+  // Search users with debounce
   useEffect(() => {
-    const searchUsers = async () => {
+    const delayedSearch = setTimeout(() => {
       if (searchTerm.trim()) {
-        setIsSearching(true);
-        try {
-          const response = await api.get(`/api/users?search=${searchTerm}`);
-          setSearchResults(response.data);
-        } catch (error) {
-          console.error('Search error:', error);
-        } finally {
-          setIsSearching(false);
-        }
-      } else {
-        setSearchResults([]);
+        dispatch(searchUsers(searchTerm));
       }
-    };
+    }, 300);
 
-    const delayedSearch = setTimeout(searchUsers, 300);
     return () => clearTimeout(delayedSearch);
-  }, [searchTerm]);
+  }, [searchTerm, dispatch]);
 
   // Load messages when user is selected
   useEffect(() => {
-    const loadMessages = async () => {
-      if (selectedUser) {
-        try {
-          const response = await api.get(`/api/messages/${selectedUser._id}`);
-          setMessages(response.data);
-        } catch (error) {
-          console.error('Error loading messages:', error);
-        }
+    if (selectedUser) {
+      dispatch(loadMessages(selectedUser._id));
+    }
+  }, [selectedUser, dispatch]);
+
+  // Clear typing timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
       }
     };
+  }, []);
 
-    loadMessages();
-  }, [selectedUser]);
+  const handleLogout = () => {
+    dispatch(logoutUser());
+  };
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
-    if (!newMessage.trim() || !selectedUser) return;
+    if (!newMessage.trim() || !selectedUser || isSendingMessage) return;
 
-    const messageData = {
-      receiverId: selectedUser._id,
-      content: newMessage.trim()
-    };
-
-    try {
-      const response = await api.post('/api/messages', messageData);
-      setMessages(prev => [...prev, response.data]);
-      setNewMessage('');
-      
-      // Stop typing
-      if (socket && isTyping) {
-        socket.emit('typing', { receiverId: selectedUser._id, typing: false });
-        setIsTyping(false);
-      }
-    } catch (error) {
-      console.error('Error sending message:', error);
+    const messageContent = newMessage.trim();
+    setNewMessage('');
+    
+    // Stop typing immediately
+    if (socket && isTyping) {
+      socket.emit('typing', { receiverId: selectedUser._id, typing: false });
+      setIsTyping(false);
     }
+
+    // Clear typing timeout
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+    }
+
+    dispatch(sendMessage({
+      receiverId: selectedUser._id,
+      content: messageContent
+    }));
   };
 
   const handleTyping = (e) => {
     setNewMessage(e.target.value);
     
     if (socket && selectedUser) {
-      if (!isTyping) {
+      if (!isTyping && e.target.value.trim()) {
         setIsTyping(true);
         socket.emit('typing', { receiverId: selectedUser._id, typing: true });
       }
@@ -159,17 +195,46 @@ const ChatDashboard = () => {
 
       // Stop typing after 1 second of inactivity
       typingTimeoutRef.current = setTimeout(() => {
-        setIsTyping(false);
-        socket.emit('typing', { receiverId: selectedUser._id, typing: false });
+        if (isTyping) {
+          setIsTyping(false);
+          socket.emit('typing', { receiverId: selectedUser._id, typing: false });
+        }
       }, 1000);
     }
   };
 
-  const selectUser = (selectedUser) => {
-    setSelectedUser(selectedUser);
-    setShowUserSearch(false);
-    setSearchTerm('');
-    setSearchResults([]);
+  // Stop typing when input loses focus or is empty
+  useEffect(() => {
+    if (!newMessage.trim() && isTyping && socket && selectedUser) {
+      setIsTyping(false);
+      socket.emit('typing', { receiverId: selectedUser._id, typing: false });
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+    }
+  }, [newMessage, isTyping, socket, selectedUser]);
+
+  const handleSelectUser = (selectedUser) => {
+    dispatch(setSelectedUser(selectedUser));
+  };
+
+  const handleSearchTermChange = (e) => {
+    dispatch(setSearchTerm(e.target.value));
+  };
+
+  const handleToggleUserSearch = () => {
+    dispatch(setShowUserSearch(!showUserSearch));
+    if (!showUserSearch) {
+      dispatch(setSearchTerm(''));
+    }
+  };
+
+  const isUserOnline = (userId) => {
+    return onlineUsers.includes(userId);
+  };
+
+  const isUserTyping = (userId) => {
+    return typingUsers.includes(userId);
   };
 
   const formatTime = (timestamp) => {
@@ -190,6 +255,21 @@ const ChatDashboard = () => {
     return lastSeenDate.toLocaleDateString();
   };
 
+  const formatMessageTime = (timestamp) => {
+    const now = new Date();
+    const messageDate = new Date(timestamp);
+    const diffInMinutes = Math.floor((now - messageDate) / 60000);
+    
+    if (diffInMinutes < 60) return formatTime(timestamp);
+    if (diffInMinutes < 1440) return formatTime(timestamp);
+    return messageDate.toLocaleDateString();
+  };
+
+  const truncateMessage = (message, maxLength = 40) => {
+    if (!message) return '';
+    return message.length > maxLength ? message.substring(0, maxLength) + '...' : message;
+  };
+
   return (
     <div className="h-screen bg-gray-100 flex">
       {/* Sidebar */}
@@ -208,14 +288,14 @@ const ChatDashboard = () => {
             </div>
             <div className="flex items-center space-x-2">
               <button
-                onClick={() => setShowUserSearch(!showUserSearch)}
+                onClick={handleToggleUserSearch}
                 className="p-2 hover:bg-indigo-500 rounded-lg transition-colors"
                 title="Search users"
               >
                 <Search className="w-5 h-5" />
               </button>
               <button
-                onClick={logout}
+                onClick={handleLogout}
                 className="p-2 hover:bg-indigo-500 rounded-lg transition-colors"
                 title="Logout"
               >
@@ -233,15 +313,14 @@ const ChatDashboard = () => {
                 type="text"
                 placeholder="Search users..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={handleSearchTermChange}
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <Search className="absolute left-3 top-2.5 h-5 w-5 text-gray-400" />
               <button
                 onClick={() => {
-                  setShowUserSearch(false);
-                  setSearchTerm('');
-                  setSearchResults([]);
+                  dispatch(setShowUserSearch(false));
+                  dispatch(setSearchTerm(''));
                 }}
                 className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600"
               >
@@ -250,12 +329,18 @@ const ChatDashboard = () => {
             </div>
             
             {/* Search Results */}
-            {searchResults.length > 0 && (
+            {isSearching && (
+              <div className="mt-3 text-center text-gray-500">
+                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-600 mx-auto"></div>
+              </div>
+            )}
+            
+            {searchResults.length > 0 && !isSearching && (
               <div className="mt-3 max-h-60 overflow-y-auto">
                 {searchResults.map((searchUser) => (
                   <div
                     key={searchUser._id}
-                    onClick={() => selectUser(searchUser)}
+                    onClick={() => handleSelectUser(searchUser)}
                     className="flex items-center p-2 hover:bg-gray-100 rounded-lg cursor-pointer"
                   >
                     <div className="relative">
@@ -264,30 +349,94 @@ const ChatDashboard = () => {
                       </div>
                       <Circle 
                         className={`absolute -bottom-1 -right-1 w-4 h-4 ${
-                          onlineUsers.has(searchUser._id) ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'
+                          isUserOnline(searchUser._id) ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'
                         }`} 
                       />
                     </div>
                     <div className="ml-3 flex-1">
                       <p className="font-medium text-gray-900">{searchUser.username}</p>
                       <p className="text-sm text-gray-500">
-                        {onlineUsers.has(searchUser._id) ? 'Online' : `Last seen ${formatLastSeen(searchUser.lastSeen)}`}
+                        {isUserOnline(searchUser._id) ? 'Online' : `Last seen ${formatLastSeen(searchUser.lastSeen)}`}
                       </p>
                     </div>
                   </div>
                 ))}
               </div>
             )}
+
+            {searchTerm && !isSearching && searchResults.length === 0 && (
+              <div className="mt-3 text-center text-gray-500 text-sm">
+                No users found
+              </div>
+            )}
           </div>
         )}
 
-        {/* Chat List - Placeholder */}
+        {/* Chat History */}
         <div className="flex-1 overflow-y-auto">
-          {!showUserSearch && !selectedUser && (
-            <div className="p-4 text-center text-gray-500">
-              <MessageCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-              <p>Click search to find users and start chatting</p>
-            </div>
+          {!showUserSearch && (
+            <>
+              {isLoadingChatHistory ? (
+                <div className="p-4 text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto"></div>
+                </div>
+              ) : chatHistory.length > 0 ? (
+                <div className="divide-y divide-gray-200">
+                  {chatHistory.map((chat) => (
+                    <div
+                      key={chat.user._id}
+                      onClick={() => handleSelectUser(chat.user)}
+                      className={`p-4 hover:bg-gray-50 cursor-pointer transition-colors ${
+                        selectedUser?._id === chat.user._id ? 'bg-indigo-50 border-r-2 border-indigo-500' : ''
+                      }`}
+                    >
+                      <div className="flex items-center space-x-3">
+                        <div className="relative">
+                          <div className="w-12 h-12 bg-gray-300 rounded-full flex items-center justify-center">
+                            <User className="w-7 h-7 text-gray-600" />
+                          </div>
+                          <Circle 
+                            className={`absolute -bottom-1 -right-1 w-4 h-4 ${
+                              isUserOnline(chat.user._id) ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'
+                            }`} 
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between">
+                            <h3 className="font-semibold text-gray-900 truncate">
+                              {chat.user.username}
+                            </h3>
+                            <span className="text-xs text-gray-500">
+                              {formatMessageTime(chat.lastMessage?.timestamp)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <p className="text-sm text-gray-600 truncate">
+                              {isUserTyping(chat.user._id) ? (
+                                <span className="text-indigo-600 italic">typing...</span>
+                              ) : (
+                                truncateMessage(chat.lastMessage?.content)
+                              )}
+                            </p>
+                            {chat.unreadCount > 0 && (
+                              <span className="bg-indigo-600 text-white text-xs rounded-full px-2 py-1 min-w-[20px] text-center">
+                                {chat.unreadCount}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-4 text-center text-gray-500">
+                  <MessageCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
+                  <p>No conversations yet</p>
+                  <p className="text-sm mt-1">Click search to find users and start chatting</p>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -305,16 +454,19 @@ const ChatDashboard = () => {
                   </div>
                   <Circle 
                     className={`absolute -bottom-1 -right-1 w-4 h-4 ${
-                      onlineUsers.has(selectedUser._id) ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'
+                      isUserOnline(selectedUser._id) ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'
                     }`} 
                   />
                 </div>
                 <div className="ml-3">
                   <h3 className="font-semibold text-gray-900">{selectedUser.username}</h3>
                   <p className="text-sm text-gray-500">
-                    {onlineUsers.has(selectedUser._id) ? 'Online' : `Last seen ${formatLastSeen(selectedUser.lastSeen)}`}
-                    {typingUsers.has(selectedUser._id) && (
-                      <span className="text-indigo-600 ml-2">typing...</span>
+                    {isUserTyping(selectedUser._id) ? (
+                      <span className="text-indigo-600">typing...</span>
+                    ) : isUserOnline(selectedUser._id) ? (
+                      'Online'
+                    ) : (
+                      `Last seen ${formatLastSeen(selectedUser.lastSeen)}`
                     )}
                   </p>
                 </div>
@@ -323,27 +475,58 @@ const ChatDashboard = () => {
 
             {/* Messages */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {messages.map((message) => (
-                <div
-                  key={message._id}
-                  className={`flex ${message.sender._id === user.id ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-xs lg:max-w-md px-4 py-2 rounded-lg ${
-                      message.sender._id === user.id
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-gray-200 text-gray-900'
-                    }`}
-                  >
-                    <p className="text-sm">{message.content}</p>
-                    <p className={`text-xs mt-1 ${
-                      message.sender._id === user.id ? 'text-indigo-200' : 'text-gray-500'
-                    }`}>
-                      {formatTime(message.timestamp)}
-                    </p>
+              {isLoadingMessages && (
+                <div className="text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto"></div>
+                </div>
+              )}
+              
+              {messages.map((message) => {
+  const isOwnMessage =
+    (typeof message.sender === "string"
+      ? message.sender
+      : message.sender._id) === user._id;
+
+  return (
+    <div
+      key={message._id}
+      className={`flex ${isOwnMessage ? "justify-end" : "justify-start"}`}
+    >
+      <div
+        className={`max-w-xs lg:max-w-md px-4 py-2 rounded-lg ${
+          isOwnMessage
+            ? "bg-indigo-600 text-white"   // own message
+            : "bg-gray-200 text-gray-900"  // other user’s message
+        }`}
+      >
+        <p className="text-sm">{message.content}</p>
+        <p
+          className={`text-xs mt-1 ${
+            isOwnMessage ? "text-indigo-200" : "text-gray-500"
+          }`}
+        >
+          {formatTime(message.timestamp)}
+        </p>
+      </div>
+    </div>
+  );
+})}
+
+
+              
+              {/* Typing Indicator */}
+              {isUserTyping(selectedUser._id) && (
+                <div className="flex justify-start">
+                  <div className="bg-gray-200 text-gray-900 px-4 py-2 rounded-lg max-w-xs">
+                    <div className="flex space-x-1">
+                      <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce"></div>
+                      <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce" style={{animationDelay: '0.1s'}}></div>
+                      <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce" style={{animationDelay: '0.2s'}}></div>
+                    </div>
                   </div>
                 </div>
-              ))}
+              )}
+              
               <div ref={messagesEndRef} />
             </div>
 
@@ -355,14 +538,19 @@ const ChatDashboard = () => {
                   value={newMessage}
                   onChange={handleTyping}
                   placeholder="Type a message..."
-                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  disabled={isSendingMessage}
+                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={!newMessage.trim()}
-                  className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={!newMessage.trim() || isSendingMessage}
+                  className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
                 >
-                  <Send className="w-5 h-5" />
+                  {isSendingMessage ? (
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
+                  ) : (
+                    <Send className="w-5 h-5" />
+                  )}
                 </button>
               </form>
             </div>
@@ -372,9 +560,14 @@ const ChatDashboard = () => {
             <div className="text-center">
               <MessageCircle className="w-16 h-16 mx-auto mb-4 text-gray-300" />
               <h3 className="text-xl font-medium text-gray-900 mb-2">Welcome to Chat App</h3>
-              <p className="text-gray-500 mb-4">Select a user to start messaging</p>
+              <p className="text-gray-500 mb-4">
+                {chatHistory.length > 0 
+                  ? "Select a conversation or search for new users"
+                  : "Search for users to start your first conversation"
+                }
+              </p>
               <button
-                onClick={() => setShowUserSearch(true)}
+                onClick={() => dispatch(setShowUserSearch(true))}
                 className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
               >
                 Find Users
