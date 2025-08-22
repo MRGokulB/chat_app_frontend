@@ -135,17 +135,26 @@ const Login = () => {
             </button>
           </div>
 
-          <div className="text-center">
-            <span className="text-sm text-gray-600">
-              Don't have an account?{' '}
-              <Link
-                to="/register"
-                className="font-medium text-indigo-600 hover:text-indigo-500 transition duration-150 ease-in-out"
-              >
-                Sign up here
-              </Link>
-            </span>
-          </div>
+          <div className="text-center space-y-2">
+  <div>
+    <Link
+      to="/forgot-password"
+      className="text-sm text-indigo-600 hover:text-indigo-500 transition duration-150 ease-in-out"
+    >
+      Forgot your password?
+    </Link>
+  </div>
+  <div>
+    <span className="text-sm text-gray-600">
+      Don't have an account?{' '}
+      <Link to="/register" className="font-medium text-indigo-600 hover:text-indigo-500 transition duration-150 ease-in-out">
+        Sign up here
+      </Link>
+    </span>
+  </div>
+</div>
+
+           
         </form>
       </div>
     </div>

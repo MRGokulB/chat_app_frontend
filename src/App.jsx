@@ -6,6 +6,8 @@ import Login from './components/Login';
 import Register from './components/Register';
 import ChatDashboard from './components/ChatDashboard';
 import ProtectedRoute from './components/ProtectedRoute';
+import ForgotPassword from './components/ForgotPassword';
+import ResetPassword from './components/ResetPassword';
 import { useAppDispatch, useAppSelector } from './hooks/redux';
 import { validateToken } from './store/slices/authSlice';
 import './App.css';
@@ -33,29 +35,45 @@ function AppContent() {
     <Router>
       <div className="min-h-screen bg-gray-100">
         <Routes>
-          <Route 
-            path="/login" 
+          <Route
+            path="/login"
             element={
               <ProtectedRoute requireAuth={false}>
                 <Login />
               </ProtectedRoute>
-            } 
+            }
           />
-          <Route 
-            path="/register" 
+          <Route
+            path="/register"
             element={
               <ProtectedRoute requireAuth={false}>
                 <Register />
               </ProtectedRoute>
-            } 
+            }
           />
-          <Route 
-            path="/chat" 
+          <Route
+            path="/chat"
             element={
               <ProtectedRoute requireAuth={true}>
                 <ChatDashboard />
               </ProtectedRoute>
-            } 
+            }
+          />
+          <Route
+            path="/forgot-password"
+            element={
+              <ProtectedRoute requireAuth={false}>
+                <ForgotPassword />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reset-password/:token"
+            element={
+              <ProtectedRoute requireAuth={false}>
+                <ResetPassword />
+              </ProtectedRoute>
+            }
           />
           <Route path="/" element={<Navigate to="/chat" />} />
         </Routes>

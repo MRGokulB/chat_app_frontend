@@ -8,10 +8,10 @@ export const loginUser = createAsyncThunk(
     try {
       const response = await api.post('/api/login', { email, password });
       const { token, user } = response.data;
-      
+
       localStorage.setItem('token', token);
       api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      
+
       return { token, user };
     } catch (error) {
       return rejectWithValue(error.response?.data?.error || 'Login failed');
@@ -25,10 +25,10 @@ export const registerUser = createAsyncThunk(
     try {
       const response = await api.post('/api/register', { username, email, password });
       const { token, user } = response.data;
-      
+
       localStorage.setItem('token', token);
       api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      
+
       return { token, user };
     } catch (error) {
       return rejectWithValue(error.response?.data?.error || 'Registration failed');
@@ -60,10 +60,10 @@ export const validateToken = createAsyncThunk(
       if (!storedToken) {
         return rejectWithValue('No token found');
       }
-      
+
       api.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
       const response = await api.get('/api/me');
-      
+
       return { token: storedToken, user: response.data };
     } catch (error) {
       localStorage.removeItem('token');
@@ -72,6 +72,42 @@ export const validateToken = createAsyncThunk(
     }
   }
 );
+export const forgotPassword = createAsyncThunk(
+  'auth/forgotPassword',
+  async (email, { rejectWithValue }) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  }
+);
+
+export const resetPassword = createAsyncThunk(
+  'auth/resetPassword',
+  async ({ token, password }, { rejectWithValue }) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/reset-password/${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  }
+);
+
 
 const initialState = {
   user: null,
@@ -114,7 +150,7 @@ const authSlice = createSlice({
         state.token = null;
         state.error = action.payload;
       })
-      
+
       // Register cases
       .addCase(registerUser.pending, (state) => {
         state.isLoading = true;
@@ -134,7 +170,7 @@ const authSlice = createSlice({
         state.token = null;
         state.error = action.payload;
       })
-      
+
       // Logout cases
       .addCase(logoutUser.pending, (state) => {
         state.isLoading = true;
@@ -146,7 +182,7 @@ const authSlice = createSlice({
         state.token = null;
         state.error = null;
       })
-      
+
       // Token validation cases
       .addCase(validateToken.pending, (state) => {
         state.isLoading = true;
@@ -165,6 +201,28 @@ const authSlice = createSlice({
         state.user = null;
         state.token = null;
         state.initialized = true;
+      })
+      .addCase(forgotPassword.pending, (state) => {
+        state.isLoading = true;
+        state.error = null;
+      })
+      .addCase(forgotPassword.fulfilled, (state) => {
+        state.isLoading = false;
+      })
+      .addCase(forgotPassword.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error = action.payload;
+      })
+      .addCase(resetPassword.pending, (state) => {
+        state.isLoading = true;
+        state.error = null;
+      })
+      .addCase(resetPassword.fulfilled, (state) => {
+        state.isLoading = false;
+      })
+      .addCase(resetPassword.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error = action.payload;
       });
   }
 });
