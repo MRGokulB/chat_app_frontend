@@ -28,10 +28,19 @@ export const loadChatHistory = createAsyncThunk(
 
 export const loadMessages = createAsyncThunk(
   'chat/loadMessages',
-  async (userId, { rejectWithValue }) => {
+  async (userId, { rejectWithValue, getState }) => {
     try {
+      const currentUser = getState().auth.user;
+
       const response = await api.get(`/api/messages/${userId}`);
-      return response.data;
+
+      const messages = response.data;
+
+      // Ensure each message has the current user ID for proper alignment
+      return messages.map(msg => ({
+        ...msg,
+        currentUserId: currentUser.id
+      }));
     } catch (error) {
       return rejectWithValue(error.response?.data?.error || 'Failed to load messages');
     }
@@ -64,6 +73,7 @@ const initialState = {
   isSendingMessage: false,
   error: null,
   socket: null,
+  currentUserId: null,
   showUserSearch: false
 };
 
@@ -77,42 +87,83 @@ const chatSlice = createSlice({
       state.showUserSearch = false;
       state.searchTerm = '';
       state.searchResults = [];
+
+      // 👇 Reset unread count here
+  const chat = state.chatHistory.find(
+    (c) => c.user._id === action.payload._id
+  );
+  if (chat) chat.unreadCount = 0;
     },
-    
+
     setSocket: (state, action) => {
       state.socket = action.payload;
     },
-    
+
     setSearchTerm: (state, action) => {
       state.searchTerm = action.payload;
     },
-    
+
     setShowUserSearch: (state, action) => {
       state.showUserSearch = action.payload;
     },
-    
+
     addMessage: (state, action) => {
-      state.messages.push(action.payload);
-      
-      // Update chat history with latest message
-      const existingChatIndex = state.chatHistory.findIndex(
-        chat => chat.user._id === (action.payload.sender._id === action.payload.currentUserId ? 
-                                   action.payload.receiver._id : action.payload.sender._id)
-      );
-      
-      if (existingChatIndex >= 0) {
-        state.chatHistory[existingChatIndex].lastMessage = action.payload;
-        state.chatHistory[existingChatIndex].updatedAt = action.payload.timestamp;
-        // Move to top
-        const updatedChat = state.chatHistory.splice(existingChatIndex, 1)[0];
-        state.chatHistory.unshift(updatedChat);
-      }
-    },
-    
+  const message = action.payload;
+  const messageWithUserId = {
+    ...message,
+    currentUserId: message.currentUserId || state.currentUserId
+  };
+
+  // Identify other user in the conversation
+  const otherUserId =
+    message.sender._id === messageWithUserId.currentUserId
+      ? message.receiver._id
+      : message.sender._id;
+
+  // ✅ Add message to current chat only if open
+  if (state.selectedUser && state.selectedUser._id === otherUserId) {
+    state.messages.push(messageWithUserId);
+  }
+
+  // ✅ Update chat history
+  const existingChatIndex = state.chatHistory.findIndex(
+    (chat) => chat.user._id === otherUserId
+  );
+
+  if (existingChatIndex >= 0) {
+    const isCurrentChat =
+      state.selectedUser && state.selectedUser._id === otherUserId;
+
+    // Update last message + unreadCount
+    state.chatHistory[existingChatIndex].lastMessage = messageWithUserId;
+    state.chatHistory[existingChatIndex].updatedAt =
+      messageWithUserId.timestamp;
+    state.chatHistory[existingChatIndex].unreadCount = isCurrentChat
+      ? 0
+      : (state.chatHistory[existingChatIndex].unreadCount || 0) + 1;
+
+    // Move chat to top
+    const updatedChat = state.chatHistory.splice(existingChatIndex, 1)[0];
+    state.chatHistory.unshift(updatedChat);
+  } else {
+    // New conversation
+    state.chatHistory.unshift({
+      user:
+        message.sender._id === state.currentUserId
+          ? message.receiver
+          : message.sender,
+      lastMessage: messageWithUserId,
+      updatedAt: messageWithUserId.timestamp,
+      unreadCount: 1
+    });
+  }
+},
+
+
     setOnlineUsers: (state, action) => {
       state.onlineUsers = action.payload;
     },
-    
+
     updateUserOnlineStatus: (state, action) => {
       const { userId, isOnline } = action.payload;
       if (isOnline) {
@@ -122,18 +173,22 @@ const chatSlice = createSlice({
       } else {
         state.onlineUsers = state.onlineUsers.filter(id => id !== userId);
       }
-      
+
       // Update chat history online status
       const chatIndex = state.chatHistory.findIndex(chat => chat.user._id === userId);
       if (chatIndex >= 0) {
         state.chatHistory[chatIndex].user.isOnline = isOnline;
       }
     },
-    
+
     setTypingUsers: (state, action) => {
       state.typingUsers = action.payload;
     },
-    
+
+    setCurrentUserId: (state, action) => {
+      state.currentUserId = action.payload;
+    },
+
     updateTypingStatus: (state, action) => {
       const { senderId, typing } = action.payload;
       if (typing) {
@@ -144,14 +199,14 @@ const chatSlice = createSlice({
         state.typingUsers = state.typingUsers.filter(id => id !== senderId);
       }
     },
-    
+
     clearError: (state) => {
       state.error = null;
     },
-    
+
     resetChat: () => initialState
   },
-  
+
   extraReducers: (builder) => {
     builder
       // Search users cases
@@ -168,7 +223,7 @@ const chatSlice = createSlice({
         state.error = action.payload;
         state.searchResults = [];
       })
-      
+
       // Load chat history cases
       .addCase(loadChatHistory.pending, (state) => {
         state.isLoadingChatHistory = true;
@@ -182,7 +237,7 @@ const chatSlice = createSlice({
         state.isLoadingChatHistory = false;
         state.error = action.payload;
       })
-      
+
       // Load messages cases
       .addCase(loadMessages.pending, (state) => {
         state.isLoadingMessages = true;
@@ -196,7 +251,7 @@ const chatSlice = createSlice({
         state.isLoadingMessages = false;
         state.error = action.payload;
       })
-      
+
       // Send message cases
       .addCase(sendMessage.pending, (state) => {
         state.isSendingMessage = true;
